@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Galaxy Raiders</title>
+<link rel="icon" type="image/x-icon" href="galaxy-raiders.ico">
 <style>
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
   body { display: flex; align-items: center; justify-content: center; }
@@ -981,8 +982,18 @@ function clickCheat(e) {
   }
 }
 
-// Hard mode toggle on the title screen (remembered in this browser)
-const HARD_Y = 584;
+// Hard mode toggle on the title and game-over screens (remembered in this browser)
+const hardLineY = () => game.state === 'title' ? 584 : 530;
+// The title screen alternates between home (HOME_TIME seconds) and the high-score table (SCORES_TIME);
+// the game-over screen shows for SCORES_TIME, then hands over to the title screen
+const HOME_TIME = 6, SCORES_TIME = 4;
+const showingScores = () => (game.t - (game.titleStart || 0)) % (HOME_TIME + SCORES_TIME) >= HOME_TIME;
+function toTitle() { game.state = 'title'; game.titleStart = game.t; }
+function quitGame() {
+  game.hi = topScores.length ? topScores[0].score : 0; // the abandoned score isn't kept
+  game.beam = 0;
+  toTitle();
+}
 function toggleHard() {
   hardPref = !hardPref;
   saveHardPref(hardPref);
@@ -1000,13 +1011,16 @@ window.addEventListener('keydown', e => {
   if (e.repeat) return;
   initAudio();
   if ((game.state === 'title' || game.state === 'gameover') && typedCheat(e)) return;
-  if (game.state === 'title' && (e.code === 'ArrowLeft' || e.code === 'ArrowRight')) toggleHard();
+  if ((game.state === 'title' || game.state === 'gameover') && (e.code === 'ArrowLeft' || e.code === 'ArrowRight')) toggleHard();
+  if (e.code === 'Escape' && game.state === 'gameover') { toTitle(); return; }
   if ((e.code === 'Space' || e.code === 'ArrowUp') && game.state === 'playing') fireQueued = true;
   if (['ArrowDown', 'KeyZ', 'KeyX', 'KeyN', 'KeyM'].includes(e.code)) fireLaser();
   if (e.code === 'KeyQ') muted = !muted;
   if (e.code === 'Enter' || e.code === 'Space') {
     if (game.state === 'title' || (game.state === 'gameover' && game.overTimer <= 0)) newGame();
   }
+  // Esc pauses; Esc again abandons the game (no high-score entry) and returns to the home screen
+  if (e.code === 'Escape' && game.state === 'paused') { quitGame(); return; }
   if (e.code === 'KeyP' || e.code === 'Escape') togglePause();
 });
 window.addEventListener('keyup', e => { keys[e.code] = false; });
@@ -1028,9 +1042,9 @@ canvas.addEventListener('mousedown', e => {
   initAudio();
   if (game.state === 'cheats') { clickCheat(e); return; }
   if (justFocused && (game.state === 'title' || game.state === 'gameover')) return;
-  if (game.state === 'title') {
+  if (game.state === 'title' || game.state === 'gameover') {
     const r = canvas.getBoundingClientRect(), y = (e.clientY - r.top) * H / r.height;
-    if (Math.abs(y - (HARD_Y - 5)) < 12) { toggleHard(); return; } // the hard mode line toggles instead of starting
+    if (Math.abs(y - (hardLineY() - 5)) < 12) { toggleHard(); return; } // the hard mode line toggles instead of starting
   }
   if (game.state === 'title' || (game.state === 'gameover' && game.overTimer <= 0)) newGame();
   else if (game.state === 'paused') game.state = 'playing';
@@ -1048,7 +1062,11 @@ function update(dt) {
   for (const t of texts) { t.y -= 20 * dt; t.life -= dt; }
   texts = texts.filter(t => t.life > 0);
 
-  if (game.state === 'gameover' || game.state === 'entry') { game.overTimer -= dt; return; }
+  if (game.state === 'gameover' || game.state === 'entry') {
+    game.overTimer -= dt;
+    if (game.state === 'gameover' && game.overTimer < -SCORES_TIME) toTitle(); // back to the main screen
+    return;
+  }
   if (game.state !== 'playing') return;
 
   sway = Math.sin(game.t * 0.9) * 40;
@@ -1264,10 +1282,10 @@ function drawTitle() {
   if (tag) text(tag, W / 2, 54, 11, '#ff9a2e');
   text('GALAXY', W / 2, 98, 48, '#ffd23f');
   text('RAIDERS', W / 2, 146, 48, '#ff4040');
-  text(hardPref ? '< HARD MODE: ON - SCORES x2 >' : '< HARD MODE: OFF >', W / 2, HARD_Y, 14, hardPref ? '#ff4040' : '#888888');
+  drawHardLine();
   if (pulse) text(startPrompt(), W / 2, 614, 16, '#ffffff');
-  // Alternate every 6 seconds between the instructions and the high-score table
-  if (Math.floor(game.t / 6) % 2) { drawTable(230, -1); return; }
+  // Alternate between the instructions and the high-score table, starting with the instructions
+  if (showingScores()) { drawTable(230, -1); return; }
   text('-- SCORE ADVANCE TABLE --', W / 2, 192, 14, '#38b6ff');
   text('CONVOY   DIVING', W / 2 + 40, 216, 13, '#aaaaaa');
   ['flag', 'red', 'purple', 'blue'].forEach((k, i) => {
@@ -1395,6 +1413,7 @@ function draw() {
     ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(0, 0, W, H);
     text('PAUSED', W / 2, H / 2, 36, '#ffffff');
     text('PRESS P OR CLICK TO RESUME', W / 2, H / 2 + 34, 14, '#aaaaaa');
+    text('ESC TO QUIT TO HOME SCREEN', W / 2, H / 2 + 56, 14, '#aaaaaa');
   }
   if (game.state === 'entry') {
     ctx.fillStyle = 'rgba(0,0,0,0.7)'; ctx.fillRect(0, 0, W, H);
@@ -1418,7 +1437,13 @@ function draw() {
     else if (game.newRank > 0) text('YOU RANKED #' + (game.newRank + 1), W / 2, 222, 18, '#ffd23f');
     drawTable(270, game.newRank);
     if (game.overTimer <= 0 && Math.floor(game.t * 2) % 2) text('PRESS ENTER OR CLICK TO PLAY AGAIN', W / 2, 490, 16, '#ffffff');
+    drawHardLine();
+    text('ESC  MAIN SCREEN', W / 2, 562, 12, '#aaaaaa');
   }
+}
+
+function drawHardLine() {
+  text(hardPref ? '< HARD MODE: ON - SCORES x2 >' : '< HARD MODE: OFF >', W / 2, hardLineY(), 14, hardPref ? '#ff4040' : '#888888');
 }
 
 // ---------- Main loop ----------
